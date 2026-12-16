@@ -1,0 +1,88 @@
+// 3-LED blink patterns: chase, bounce, binary count, sparkle, strobe
+// LEDs on pins 13, 12, 11 (each through its own resistor)
+
+const int leds[] = {13, 12, 11};
+const int NUM = 3;
+
+void setup() {
+  for (int i = 0; i < NUM; i++) {
+    pinMode(leds[i], OUTPUT);
+  }
+  randomSeed(analogRead(A0));  // floating pin gives a different sparkle each run
+}
+
+void allOff() {
+  for (int i = 0; i < NUM; i++) digitalWrite(leds[i], LOW);
+}
+
+void allOn() {
+  for (int i = 0; i < NUM; i++) digitalWrite(leds[i], HIGH);
+}
+
+// One LED at a time, left to right
+void chase(int rounds, int d) {
+  for (int r = 0; r < rounds; r++) {
+    for (int i = 0; i < NUM; i++) {
+      allOff();
+      digitalWrite(leds[i], HIGH);
+      delay(d);
+    }
+  }
+}
+
+// Light bounces back and forth (Knight Rider style)
+void bounce(int rounds, int d) {
+  for (int r = 0; r < rounds; r++) {
+    for (int i = 0; i < NUM; i++) {
+      allOff();
+      digitalWrite(leds[i], HIGH);
+      delay(d);
+    }
+    for (int i = NUM - 2; i > 0; i--) {
+      allOff();
+      digitalWrite(leds[i], HIGH);
+      delay(d);
+    }
+  }
+}
+
+// Counts 0 to 7 in binary: each LED is one bit
+void binaryCount(int rounds, int d) {
+  for (int r = 0; r < rounds; r++) {
+    for (int n = 0; n < (1 << NUM); n++) {
+      for (int b = 0; b < NUM; b++) {
+        digitalWrite(leds[b], (n >> b) & 1);
+      }
+      delay(d);
+    }
+  }
+}
+
+// Random LED flashes at random intervals
+void sparkle(int flashes) {
+  for (int f = 0; f < flashes; f++) {
+    allOff();
+    digitalWrite(leds[random(NUM)], HIGH);
+    delay(random(50, 200));
+  }
+}
+
+// All LEDs flash together, fast
+void strobe(int flashes, int d) {
+  for (int f = 0; f < flashes; f++) {
+    allOn();
+    delay(d);
+    allOff();
+    delay(d);
+  }
+}
+
+void loop() {
+  chase(3, 150);
+  bounce(3, 120);
+  binaryCount(2, 400);
+  sparkle(25);
+  strobe(8, 80);
+  allOff();
+  delay(500);
+}
