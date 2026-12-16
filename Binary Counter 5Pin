@@ -1,0 +1,18 @@
+const int ledPins[5] = {2, 3, 4, 5, 6};  // Bit 0 (1) through Bit 4 (16)
+const int stepDelayMs = 400;
+
+void setup() {
+  for (int bit = 0; bit < 5; bit++) {
+    pinMode(ledPins[bit], OUTPUT);
+  }
+}
+
+void loop() {
+  for (int count = 0; count <= 31; count++) {
+    for (int bit = 0; bit < 5; bit++) {
+      int bitState = (count >> bit) & 1;
+      digitalWrite(ledPins[bit], bitState ? HIGH : LOW);
+    }
+    delay(stepDelayMs);
+  }
+}
