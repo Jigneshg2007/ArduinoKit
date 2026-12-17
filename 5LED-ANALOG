@@ -1,0 +1,63 @@
+int p3 = 3;
+int p5 = 5;
+int p6 = 6;
+int p9 = 9;
+int p11 = 11;
+int d = 5;
+int pinRead = A3; 
+
+
+
+
+
+void setup() {
+  // put your setup code here, to run once:
+
+Serial.begin(9600);
+pinMode(p3, OUTPUT);
+pinMode(p5,OUTPUT);
+pinMode(p6,OUTPUT);
+pinMode(p9,OUTPUT);
+pinMode(p11,OUTPUT);
+
+
+}
+
+
+
+
+
+
+void loop() {
+  // put your main code here, to run repeatedly:
+
+for(int i=0; i<=255; i++){//pin3
+
+  analogWrite(p3, i);
+  delay(d);
+  analogWrite(p5,i);
+  delay(d);
+  analogWrite(p6,i);
+  analogWrite(p9,i);
+  analogWrite(p11,i);
+
+
+
+}
+
+
+for(int j=255; j>=0; j--){//pin3
+
+  analogWrite(p3, j);
+  delay(d);
+  analogWrite(p5,j);
+  delay(d);
+  analogWrite(p6,j);
+  analogWrite(p9,j);
+  analogWrite(p11,j);
+
+
+
+}
+
+}
