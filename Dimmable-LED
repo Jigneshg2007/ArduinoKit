@@ -1,0 +1,21 @@
+//uses potentiometer which has variable resistance dependent on a knob you can physically turn, thereby allowing you to dim and brighten an LED.
+
+int myVoltPin = A2;
+int ledPin = 9; // Must be a PWM pin (marked with ~)
+int readVal; 
+int brightness;
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(ledPin, OUTPUT);
+}
+
+void loop() {
+  readVal = analogRead(myVoltPin);            // Reads 0 to 1023
+  brightness = map(readVal, 0, 1023, 0, 255); // Scales to PWM range (0–255)
+  analogWrite(ledPin, brightness);            // Sets LED brightness
+
+  float V2 = (5.0 / 1023.0) * readVal;
+  Serial.println(V2);
+  delay(50); // Shorter delay keeps the dimming responsive
+}
