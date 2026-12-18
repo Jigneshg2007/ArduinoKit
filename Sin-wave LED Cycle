@@ -1,0 +1,84 @@
+#include <math.h>
+
+const int brightnessPotPin = A0;
+const int speedPotPin = A1;
+
+const int auroraPins[] = {5, 6, 9};
+const int numAuroraPins = 3;
+const int beaconPin = 3;
+
+unsigned long startMs = 0;
+
+void setup() {
+  for (int i = 0; i < numAuroraPins; i++) {
+    pinMode(auroraPins[i], OUTPUT);
+  }
+  pinMode(beaconPin, OUTPUT);
+  startMs = millis();
+}
+
+int computeBeaconPwm(unsigned long cycleMs, unsigned long periodMs, float brightnessScale) {
+  // Scale the flash windows proportionally with the cycle period
+  unsigned long flash1End = periodMs * 70UL / 1200UL;
+  unsigned long dipEnd    = periodMs * 150UL / 1200UL;
+  unsigned long flash2End = periodMs * 220UL / 1200UL;
+  unsigned long decayEnd  = periodMs * 420UL / 1200UL;
+
+  int rawPwm = 20;
+
+  if (cycleMs < flash1End) {
+    rawPwm = 255;
+  } else if (cycleMs < dipEnd) {
+    rawPwm = 20;
+  } else if (cycleMs < flash2End) {
+    rawPwm = 255;
+  } else if (cycleMs < decayEnd && decayEnd > flash2End) {
+    float t = (float)(cycleMs - flash2End) / (float)(decayEnd - flash2End);
+    rawPwm = (int)(20 + 110 * (1.0f - t) * (1.0f - t));
+  }
+
+  return constrain((int)(rawPwm * brightnessScale), 0, 255);
+}
+
+void loop() {
+  int brightRaw = analogRead(brightnessPotPin); // 0..1023
+  int speedRaw  = analogRead(speedPotPin);      // 0..1023
+
+  float brightNorm = brightRaw / 1023.0f;
+  float speedNorm  = speedRaw / 1023.0f;
+
+  // Turn off cleanly when A0 is all the way down
+  if (brightRaw < 8) {
+    for (int i = 0; i < numAuroraPins; i++) {
+      analogWrite(auroraPins[i], 0);
+    }
+    analogWrite(beaconPin, 0);
+    delay(10);
+    return;
+  }
+
+  unsigned long now = millis();
+  float elapsedSec = (now - startMs) / 1000.0f;
+
+  // A0: brightness (0.15 -> 1.0), A1: speed (0.35x -> 3.0x)
+  float brightnessScale = 0.15f + 0.85f * brightNorm;
+  float speedScale = 0.35f + 2.65f * speedNorm;
+
+  // 1. Phase-shifted aurora wave on pins 5, 6, 9
+  float breath = 0.65f + 0.35f * sinf(elapsedSec * 0.85f * speedScale);
+  for (int i = 0; i < numAuroraPins; i++) {
+    float phase = i * (2.0f * PI / 3.0f);
+    float wave = 0.5f + 0.5f * sinf(elapsedSec * 2.1f * speedScale - phase);
+    float gammaWave = wave * wave;
+    int pwm = (int)(gammaWave * breath * brightnessScale * 255.0f);
+    analogWrite(auroraPins[i], constrain(pwm, 0, 255));
+  }
+
+  // 2. Double-flash beacon on pin 3
+  unsigned long periodMs = (unsigned long)(1200.0f / speedScale);
+  if (periodMs < 240) periodMs = 240;
+  unsigned long beaconCycle = (now - startMs) % periodMs;
+  analogWrite(beaconPin, computeBeaconPwm(beaconCycle, periodMs, brightnessScale));
+
+  delay(8);
+}
