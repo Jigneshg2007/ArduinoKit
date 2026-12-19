@@ -1,0 +1,32 @@
+
+
+int potVal = 0;
+void setup() {
+  // put your setup code here, to run once:
+
+
+  Serial.begin(9600);
+  pinMode(A0, INPUT);
+  pinMode(7, OUTPUT);
+  
+}
+
+void loop() {
+  // put your main code here, to run repeatedly:
+
+potVal = analogRead(A0);
+Serial.println(potVal);
+delay(500);
+
+
+while(potVal > 1000){
+
+digitalWrite(7, HIGH);
+potVal = analogRead(A0);
+Serial.println(potVal);
+}
+
+digitalWrite(7, LOW);
+
+
+}
