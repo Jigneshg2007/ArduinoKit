@@ -1,32 +1,38 @@
 
+// Pin definitions
+const int POT_PIN = A0;
+const int LED_PIN = 7;
 
-int potVal = 0;
+// Potentiometer settings
+int potValue = 0;
+const int POT_THRESHOLD = 1000;
+
+// Timing settings
+const int SERIAL_INTERVAL = 500;
+
 void setup() {
-  // put your setup code here, to run once:
-
-
   Serial.begin(9600);
-  pinMode(A0, INPUT);
-  pinMode(7, OUTPUT);
-  
+
+  pinMode(POT_PIN, INPUT);
+  pinMode(LED_PIN, OUTPUT);
 }
 
 void loop() {
-  // put your main code here, to run repeatedly:
 
-potVal = analogRead(A0);
-Serial.println(potVal);
-delay(500);
+  // Read potentiometer
+  potValue = analogRead(POT_PIN);
 
+  // Display potentiometer value
+  Serial.println(potValue);
 
-while(potVal > 1000){
+  // LED control
+  if (potValue > POT_THRESHOLD) {
+    digitalWrite(LED_PIN, HIGH);
+  }
+  else {
+    digitalWrite(LED_PIN, LOW);
+  }
 
-digitalWrite(7, HIGH);
-potVal = analogRead(A0);
-Serial.println(potVal);
-}
-
-digitalWrite(7, LOW);
-
-
+  // Control update frequency
+  delay(SERIAL_INTERVAL);
 }
