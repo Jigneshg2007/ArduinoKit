@@ -1,5 +1,5 @@
 // Ask via Serial Monitor how many times to blink 1 LED on pin 9
-
+//Serial Monitor takes input from user, and the LED will flash accordingly
 const int LED_PIN = 9;
 
 void setup() {
