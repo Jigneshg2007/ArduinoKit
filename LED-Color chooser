@@ -1,0 +1,51 @@
+int redLed = 7;
+int greenLed = 13;
+int yellowLed = 12;
+
+String color = "Please enter the color of the LED you want to flash: ";
+String red = "red";
+String green = "green";
+String yellow = "yellow";
+
+void setup() {
+  // put your setup code here, to run once:
+
+Serial.begin(9600);
+
+pinMode(redLed), OUTPUT);
+pinMode(greenLed, OUTPUT);
+pinMode(yellowLed, OUTPUT);
+
+
+}
+void loop() {
+  // put your main code here, to run repeatedly:
+
+Serial.println(color);
+while(Serial.available()==0){
+
+}
+color = Serial.readString();
+
+if(color == red){
+  digitalWrite(redLed, HIGH);
+   digitalWrite(yellowLed, LOW);
+    digitalWrite(greenLed, LOW);
+}
+
+else if(color == green){
+  digitalWrite(greenLed, HIGH);
+   digitalWrite(redLed, LOW);
+   digitalWrite(yellowLed, LOW);
+}
+else if(color ==yellow){
+  digitalWrite(yellowLed, HIGH);
+  digitalWrite(greenLed, LOW);
+   digitalWrite(redLed, LOW);
+  
+
+  }
+
+}
+
+
