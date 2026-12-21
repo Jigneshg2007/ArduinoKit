@@ -1,33 +1,37 @@
+// Ask via Serial Monitor how many times to blink 1 LED on pin 9
 
+const int LED_PIN = 9;
 
-int myNumber;
-string msg = "Please Enter Your Number: ";
-string msg2 = "Your Number is: ";
 void setup() {
-  // put your setup code here, to run once:
-
-
   Serial.begin(9600);
- 
-  
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+
+  while (!Serial) { ; }
+
+  Serial.println(F("How many blinks?"));
 }
 
 void loop() {
-  // put your main code here, to run repeatedly:
+  if (Serial.available() > 0) {
+    String input = Serial.readStringUntil('\n');
+    input.trim();
+    if (input.length() == 0) return;
 
+    int blinks = input.toInt();
+    if (blinks <= 0) {
+      Serial.println(F("Enter a positive number."));
+      Serial.println(F("How many blinks?"));
+      return;
+    }
 
-Serial.println(msg);
-while( Serial.available()==0){
+    for (int i = 0; i < blinks; i++) {
+      digitalWrite(LED_PIN, HIGH);
+      delay(250);
+      digitalWrite(LED_PIN, LOW);
+      delay(250);
+    }
 
-
+    Serial.println(F("Done. How many blinks?"));
+  }
 }
-
-myNumber = Serial.parseInt();
-Serial.print(msg2);
-Serial.print(myNumber);
-
-}
-
-
-
-
