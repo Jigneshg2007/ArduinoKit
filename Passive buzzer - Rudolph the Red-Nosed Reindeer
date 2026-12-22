@@ -1,0 +1,93 @@
+const int BUZZ_PIN  = 2;
+const int RED_PIN   = 9;  // PWM (~)
+const int GREEN_PIN = 10; // PWM (~)
+const int BLUE_PIN  = 11; // PWM (~)
+
+// Frequencies (Hz) — G major / C-friendly octave for small buzzers
+#define REST     0
+#define NOTE_G4  392
+#define NOTE_A4  440
+#define NOTE_B4  494
+#define NOTE_C5  523
+#define NOTE_D5  587
+#define NOTE_E5  659
+#define NOTE_G5  784
+
+const float QUARTER_MS = 60000.0f / 140.0f; // ~140 BPM holiday bounce
+
+struct NoteEvent {
+  int freq;
+  float quarters;
+};
+
+// Main hook ("Rudolph the Red-Nosed Reindeer / had a very shiny nose...")
+const NoteEvent song[] = {
+  {NOTE_G4, 0.5f}, {NOTE_A4, 0.5f}, {NOTE_G4, 0.5f}, {NOTE_E5, 0.5f},
+  {NOTE_D5, 1.0f}, {NOTE_C5, 0.5f}, {NOTE_B4, 0.5f},
+  {NOTE_A4, 2.0f}, // <-- Sustained: solid Red
+  {NOTE_G4, 0.5f}, {NOTE_A4, 0.5f}, {NOTE_G4, 0.5f}, {NOTE_D5, 0.5f},
+  {NOTE_C5, 1.0f}, {NOTE_B4, 0.5f}, {NOTE_A4, 0.5f},
+  {NOTE_G4, 2.0f}, // <-- Sustained: solid Red
+  {NOTE_G4, 0.5f}, {NOTE_A4, 0.5f}, {NOTE_G4, 0.5f}, {NOTE_E5, 0.5f},
+  {NOTE_D5, 1.0f}, {NOTE_C5, 0.5f}, {NOTE_B4, 0.5f},
+  {NOTE_C5, 1.0f}, {NOTE_E5, 1.0f},
+  {NOTE_D5, 0.5f}, {NOTE_C5, 0.5f}, {NOTE_B4, 0.5f}, {NOTE_A4, 0.5f},
+  {NOTE_G4, 2.0f}  // <-- Sustained: solid Red
+};
+
+// Festive palette (skips pure red so the sustained notes pop more)
+const uint8_t palette[][3] = {
+  {255, 180,  20}, // Warm gold
+  {  0, 220,  60}, // Pine green
+  { 80, 200, 255}  // Frost cyan
+};
+
+const int SONG_LEN      = sizeof(song) / sizeof(song[0]);
+const int PALETTE_COUNT = sizeof(palette) / sizeof(palette[0]);
+
+void setRgb(uint8_t r, uint8_t g, uint8_t b) {
+  // Common-anode? Swap to: 255 - r, 255 - g, 255 - b
+  analogWrite(RED_PIN, r);
+  analogWrite(GREEN_PIN, g);
+  analogWrite(BLUE_PIN, b);
+}
+
+void setup() {
+  pinMode(BUZZ_PIN, OUTPUT);
+  pinMode(RED_PIN, OUTPUT);
+  pinMode(GREEN_PIN, OUTPUT);
+  pinMode(BLUE_PIN, OUTPUT);
+  setRgb(0, 0, 0);
+}
+
+void loop() {
+  int colorIndex = 0;
+
+  for (int i = 0; i < SONG_LEN; i++) {
+    int totalMs = (int)(song[i].quarters * QUARTER_MS);
+    int gapMs = (totalMs > 140) ? 30 : 15;
+    int playMs = max(15, totalMs - gapMs);
+
+    if (song[i].freq > 0) {
+      if (song[i].quarters >= 2.0f) {
+        // Solid Rudolph red on the long notes
+        setRgb(255, 0, 0);
+      } else {
+        const uint8_t* c = palette[colorIndex % PALETTE_COUNT];
+        setRgb(c[0], c[1], c[2]);
+        colorIndex++;
+      }
+      tone(BUZZ_PIN, song[i].freq, playMs);
+    } else {
+      setRgb(0, 0, 0);
+      noTone(BUZZ_PIN);
+    }
+
+    delay(playMs);
+    noTone(BUZZ_PIN);
+    setRgb(0, 0, 0);
+    delay(gapMs);
+  }
+
+  delay(2000);
+}
