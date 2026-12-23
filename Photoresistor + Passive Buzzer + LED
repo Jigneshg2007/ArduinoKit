@@ -1,0 +1,45 @@
+// Pin definitions
+const int ldrPin = A0;     // Photoresistor voltage divider
+const int ledPin = 9;      // LED (must be a PWM pin: 3, 5, 6, 9, 10, or 11 on Uno)
+const int buzzerPin = 10;  // Passive buzzer (PWM pin)
+
+void setup() {
+  pinMode(ledPin, OUTPUT);
+  pinMode(buzzerPin, OUTPUT);
+  Serial.begin(9600); // Useful for checking your room's exact light readings
+}
+
+void loop() {
+  // 1. Read the photoresistor (0 = completely dark, 1023 = very bright)
+  int lightValue = analogRead(ldrPin);
+
+  // 2. Map light level to LED brightness (0 to 255)
+  // Adjust 100 and 900 to match your room's actual dark/bright readings
+  int ledBrightness = map(lightValue, 100, 900, 0, 255);
+  ledBrightness = constrain(ledBrightness, 0, 255);
+  analogWrite(ledPin, ledBrightness);
+
+  // 3. Control the passive buzzer
+  if (lightValue > 150) {
+    // Option A: Vary pitch toward the buzzer's louder resonant frequency (200Hz -> 3000Hz)
+    int pitch = map(lightValue, 150, 900, 200, 3000);
+    pitch = constrain(pitch, 200, 3000);
+    tone(buzzerPin, pitch);
+
+    // Option B: If you want a fixed-pitch hum that varies in volume (duty cycle),
+    // comment out the tone() lines above and uncomment the line below:
+    // analogWrite(buzzerPin, map(lightValue, 150, 900, 0, 127));
+  } else {
+    // Keep it quiet when the room is dark
+    noTone(buzzerPin);
+    // digitalWrite(buzzerPin, LOW); // Use this instead of noTone() if using Option B
+  }
+
+  // Print values to Serial Monitor to help calibrate
+  Serial.print("Light: ");
+  Serial.print(lightValue);
+  Serial.print(" | LED Brightness: ");
+  Serial.println(ledBrightness);
+
+  delay(50); // Short delay for stability
+}
