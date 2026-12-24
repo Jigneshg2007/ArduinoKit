@@ -1,0 +1,454 @@
+#include <SoftPWM.h>
+
+// --- Pin Assignments ---
+const int BUTTON_PIN     = 12; // 5V -> Button -> Pin 12 (with 10k pull-down to GND)
+
+// Hardware PWM (~) pins (Timers 0 & 1)
+const int RED_PIN        = 9;  // RGB Red
+const int GREEN_PIN      = 6;  // RGB Green
+const int BLUE_PIN       = 5;  // RGB Blue
+const int LED_BLUE_PIN   = 10; // Standalone Blue LED
+
+// Software PWM pins (A1 & 2 lack hardware PWM; 3 & 11 share Timer 2 with SoftPWM)
+const int LED_RED_PIN    = 11; // Standalone Red LED
+const int LED_GREEN_PIN  = 3;  // Standalone Green LED
+const int LED_YELLOW_PIN = A1; // Standalone Yellow LED
+const int LED_WHITE_PIN  = 2;  // Standalone White LED
+
+// --- RGB Brightness Trim (0.0 - 1.0) ---
+const float R_TRIM = 1.00;
+const float G_TRIM = 0.65;
+const float B_TRIM = 0.85;
+
+// --- Standard Gamma 2.8 Lookup Table (0..255) ---
+const uint8_t GAMMA8[256] PROGMEM = {
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  2,  2,  2,  2,  2,  2,  2,
+    2,  3,  3,  3,  3,  3,  3,  3,  4,  4,  4,  4,  4,  5,  5,  5,
+    5,  6,  6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9, 10,
+   10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16,
+   17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 24, 24, 25,
+   25, 26, 27, 27, 28, 29, 29, 30, 31, 32, 32, 33, 34, 35, 35, 36,
+   37, 38, 39, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 50,
+   51, 52, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 66, 67, 68,
+   69, 70, 72, 73, 74, 75, 77, 78, 79, 81, 82, 83, 85, 86, 87, 89,
+   90, 92, 93, 95, 96, 98, 99,101,102,104,105,107,109,110,112,114,
+  115,117,119,120,122,124,126,127,129,131,133,135,137,138,140,142,
+  144,146,148,150,152,154,156,158,160,162,164,167,169,171,173,175,
+  177,180,182,184,186,189,191,193,196,198,200,203,205,208,210,213,
+  215,218,220,223,225,228,231,233,236,239,241,244,247,249,252,255
+};
+
+// --- Mode & Button State ---
+// 0 = Off
+// 1 = Crackling Campfire (Upgraded)
+// 2 = Thunderstorm & Lightning (Upgraded)
+// 3 = Ocean Surf & Seafoam
+// 4 = Sunlit Forest Canopy
+// 5 = Winter Snowfall
+// 6 = Summer Night Fireflies
+const int NUM_MODES = 7;
+int mode = 0;
+
+bool buttonState = LOW;
+bool lastButtonReading = LOW;
+unsigned long lastDebounceTime = 0;
+const unsigned long DEBOUNCE_DELAY = 50;
+
+unsigned long modeStartTime = 0;
+
+// --- Mode 1 (Campfire) State ---
+unsigned long fireTargetTimer = 0;
+unsigned long fireSmoothTimer = 0;
+unsigned long fireInterval = 70;
+float rgbFlameCur = 180.0f, rgbFlameTgt = 220.0f;
+float emberCur    = 120.0f, emberTgt    = 140.0f;
+float tipCur      = 150.0f, tipTgt      = 200.0f;
+float sparkVal    = 0.0f;
+
+// --- Mode 2 (Thunderstorm) State ---
+unsigned long nextBoltTime = 0;
+unsigned long boltStepTimer = 0;
+unsigned long boltStepDur = 0;
+int boltFlashesLeft = 0;
+bool boltActive = false;
+bool boltFlashOn = false;
+bool boltIsDistant = false; // false = bright White close strike, true = Yellow distant sheet lightning
+
+// --- Mode 4 (Forest Canopy) State ---
+unsigned long canopyTargetTimer = 0;
+unsigned long canopySmoothTimer = 0;
+unsigned long canopyInterval = 300;
+float sunYellowCur = 120.0f, sunYellowTgt = 160.0f;
+float sunWhiteCur  = 80.0f,  sunWhiteTgt  = 110.0f;
+
+// --- Mode 5 (Snowfall) & Mode 6 (Fireflies) Shared Pulse Struct ---
+struct AmbientPulse {
+  bool active;
+  unsigned long timer;
+  unsigned long duration;
+  float peak;
+};
+AmbientPulse pulses[3]; // Used for snowflakes or independent fireflies
+
+// --- Helper Functions ---
+void setRgbGamma(float r, float g, float b) {
+  uint8_t rg = pgm_read_byte(&GAMMA8[(uint8_t)constrain(r * R_TRIM, 0, 255)]);
+  uint8_t gg = pgm_read_byte(&GAMMA8[(uint8_t)constrain(g * G_TRIM, 0, 255)]);
+  uint8_t bg = pgm_read_byte(&GAMMA8[(uint8_t)constrain(b * B_TRIM, 0, 255)]);
+
+  analogWrite(RED_PIN, rg);
+  analogWrite(GREEN_PIN, gg);
+  analogWrite(BLUE_PIN, bg);
+}
+
+void setLedGamma(int pin, float brightness) {
+  uint8_t val = pgm_read_byte(&GAMMA8[(uint8_t)constrain(brightness, 0, 255)]);
+  if (pin == LED_RED_PIN || pin == LED_GREEN_PIN || pin == LED_YELLOW_PIN || pin == LED_WHITE_PIN) {
+    SoftPWMSet(pin, val);
+  } else {
+    analogWrite(pin, val);
+  }
+}
+
+void allOff() {
+  setRgbGamma(0, 0, 0);
+  setLedGamma(LED_RED_PIN,    0);
+  setLedGamma(LED_YELLOW_PIN, 0);
+  setLedGamma(LED_GREEN_PIN,  0);
+  setLedGamma(LED_BLUE_PIN,   0);
+  setLedGamma(LED_WHITE_PIN,  0);
+}
+
+void resetModeStates(unsigned long now) {
+  modeStartTime = now;
+
+  // Reset Campfire
+  fireTargetTimer = now;
+  fireSmoothTimer = now;
+  sparkVal = 0.0f;
+
+  // Reset Thunderstorm
+  boltActive = false;
+  boltFlashOn = false;
+  boltFlashesLeft = 0;
+  nextBoltTime = now + random(1000, 2500);
+
+  // Reset Forest Canopy
+  canopyTargetTimer = now;
+  canopySmoothTimer = now;
+
+  // Reset Snowfall / Fireflies
+  for (int i = 0; i < 3; i++) {
+    pulses[i].active = false;
+    pulses[i].timer = now;
+    pulses[i].duration = random(200, 1600);
+    pulses[i].peak = 200.0f;
+  }
+
+  allOff();
+}
+
+// --- Button Handler (Debounced) ---
+void checkButton(unsigned long now) {
+  bool reading = digitalRead(BUTTON_PIN);
+
+  if (reading != lastButtonReading) {
+    lastDebounceTime = now;
+  }
+
+  if ((now - lastDebounceTime) > DEBOUNCE_DELAY) {
+    if (reading != buttonState) {
+      buttonState = reading;
+      if (buttonState == HIGH) {
+        mode = (mode + 1) % NUM_MODES;
+        resetModeStates(now);
+      }
+    }
+  }
+
+  lastButtonReading = reading;
+}
+
+// --- Mode 1: Crackling Campfire (Upgraded) ---
+void runCampfire(unsigned long now) {
+  if (now - fireTargetTimer >= fireInterval) {
+    fireTargetTimer = now;
+    fireInterval = random(45, 120);
+    rgbFlameTgt = random(135, 256);
+    emberTgt    = random(80, 195);
+    tipTgt      = random(100, 256);
+
+    // Occasional bright wood crackle / flying spark on the White LED
+    if (random(0, 24) == 0) {
+      sparkVal = random(180, 256);
+    }
+  }
+
+  if (now - fireSmoothTimer >= 15) {
+    fireSmoothTimer = now;
+    rgbFlameCur += (rgbFlameTgt - rgbFlameCur) * 0.28f;
+    emberCur    += (emberTgt    - emberCur)    * 0.14f; // Embers breathe slowly
+    tipCur      += (tipTgt      - tipCur)      * 0.35f; // Yellow flame tips dance faster
+    sparkVal    *= 0.72f;                               // Sparks fade out quickly
+
+    float greenRatio = 0.16f + ((rgbFlameCur - 135.0f) / 120.0f) * 0.30f;
+    greenRatio = constrain(greenRatio, 0.14f, 0.48f);
+
+    setRgbGamma(rgbFlameCur, rgbFlameCur * greenRatio, 0);
+    setLedGamma(LED_RED_PIN,    emberCur);
+    setLedGamma(LED_YELLOW_PIN, tipCur);
+    setLedGamma(LED_WHITE_PIN,  sparkVal > 30.0f ? sparkVal : 0.0f);
+    setLedGamma(LED_GREEN_PIN,  0);
+    setLedGamma(LED_BLUE_PIN,   0);
+  }
+}
+
+// --- Mode 2: Thunderstorm & Lightning (Upgraded) ---
+void runThunderstorm(unsigned long now) {
+  if (!boltActive && now >= nextBoltTime) {
+    boltActive = true;
+    boltFlashOn = true;
+    boltIsDistant = (random(0, 3) == 0); // 1 in 3 strikes is distant yellow sheet lightning
+    boltFlashesLeft = boltIsDistant ? random(2, 4) : random(2, 6);
+    boltStepTimer = now;
+    boltStepDur = random(25, 70);
+  }
+
+  if (boltActive && (now - boltStepTimer >= boltStepDur)) {
+    boltStepTimer = now;
+
+    if (boltFlashOn) {
+      boltFlashOn = false;
+      boltFlashesLeft--;
+      if (boltFlashesLeft <= 0) {
+        boltActive = false;
+        nextBoltTime = now + random(1800, 6000);
+      } else {
+        boltStepDur = random(35, 110);
+      }
+    } else {
+      boltFlashOn = true;
+      boltStepDur = random(20, 65);
+    }
+  }
+
+  // Moody rain baseline
+  float phase = fmod(now - modeStartTime, 5200.0f) / 5200.0f;
+  float wave  = (1.0f - cos(2.0f * PI * phase)) * 0.5f;
+
+  float rgbR = 45.0f + (wave * 30.0f);
+  float rgbG = 0.0f;
+  float rgbB = 95.0f + (60.0f * wave);
+  float blueLed   = 85.0f + (75.0f * wave);
+  float whiteLed  = 0.0f;
+  float yellowLed = 0.0f;
+
+  // Overlay lightning strike
+  if (boltActive && boltFlashOn) {
+    if (boltIsDistant) {
+      // Soft amber/yellow sheet lightning behind the clouds
+      yellowLed = 220.0f;
+      rgbR = 190.0f;
+      rgbG = 160.0f;
+      rgbB = 180.0f;
+    } else {
+      // Blinding close-range white bolt
+      whiteLed = 255.0f;
+      blueLed  = 255.0f;
+      rgbR = 255.0f;
+      rgbG = 255.0f;
+      rgbB = 255.0f;
+    }
+  }
+
+  setRgbGamma(rgbR, rgbG, rgbB);
+  setLedGamma(LED_BLUE_PIN,   blueLed);
+  setLedGamma(LED_WHITE_PIN,  whiteLed);
+  setLedGamma(LED_YELLOW_PIN, yellowLed);
+  setLedGamma(LED_RED_PIN,    0);
+  setLedGamma(LED_GREEN_PIN,  0);
+}
+
+// --- Mode 3: Ocean Surf & Seafoam ---
+void runOceanSurf(unsigned long now) {
+  const float WAVE_MS = 6800.0f; // Slow, calming 6.8s ocean wave
+  unsigned long elapsed = now - modeStartTime;
+  float p = fmod(elapsed, WAVE_MS) / WAVE_MS;
+
+  // Primary tide swell (0 -> 1 -> 0)
+  float swell = (1.0f - cos(2.0f * PI * p)) * 0.5f;
+  // Secondary gentle ripple for realism
+  float ripple = (sin(elapsed * 0.0045f) + 1.0f) * 0.5f;
+
+  // Blue rises first as deep water builds; Green peaks slightly later as shallow water crests
+  float blueVal  = 90.0f + (swell * 165.0f);
+  float greenVal = pow(swell, 1.8f) * 200.0f;
+
+  // White seafoam sparkles right as the wave crests (p around 0.45 - 0.65)
+  float foam = 0.0f;
+  if (p > 0.38f && p < 0.72f) {
+    float fp = (p - 0.38f) / 0.34f;
+    foam = sin(PI * fp) * (140.0f + 115.0f * ripple);
+  }
+
+  // RGB shifts from deep navy to luminous turquoise at the crest
+  setRgbGamma(foam * 0.35f, 45.0f + (swell * 175.0f), 110.0f + (swell * 145.0f));
+  setLedGamma(LED_BLUE_PIN,   blueVal);
+  setLedGamma(LED_GREEN_PIN,  greenVal);
+  setLedGamma(LED_WHITE_PIN,  foam);
+  setLedGamma(LED_RED_PIN,    0);
+  setLedGamma(LED_YELLOW_PIN, 0);
+}
+
+// --- Mode 4: Sunlit Forest Canopy ---
+void runForestCanopy(unsigned long now) {
+  unsigned long elapsed = now - modeStartTime;
+
+  // Shift dappled sunlight targets slowly as if wind moves the branches
+  if (now - canopyTargetTimer >= canopyInterval) {
+    canopyTargetTimer = now;
+    canopyInterval = random(250, 750);
+    sunYellowTgt = random(70, 235);
+    sunWhiteTgt  = random(40, 170);
+  }
+
+  if (now - canopySmoothTimer >= 20) {
+    canopySmoothTimer = now;
+    sunYellowCur += (sunYellowTgt - sunYellowCur) * 0.08f;
+    sunWhiteCur  += (sunWhiteTgt  - sunWhiteCur)  * 0.07f;
+
+    float breeze = (1.0f - cos(2.0f * PI * fmod(elapsed, 7500.0f) / 7500.0f)) * 0.5f;
+    float sky    = (1.0f - cos(2.0f * PI * fmod(elapsed, 11200.0f) / 11200.0f)) * 0.5f;
+
+    // RGB blends warm sunlit leaf-green and deep shaded emerald
+    float rgbR = 45.0f + (sunYellowCur * 0.40f);
+    float rgbG = 140.0f + (breeze * 115.0f);
+    float rgbB = 15.0f + (sky * 35.0f);
+
+    setRgbGamma(rgbR, rgbG, rgbB);
+    setLedGamma(LED_GREEN_PIN,  130.0f + (breeze * 125.0f));
+    setLedGamma(LED_YELLOW_PIN, sunYellowCur);
+    setLedGamma(LED_WHITE_PIN,  sunWhiteCur);
+    setLedGamma(LED_BLUE_PIN,   sky * 65.0f); // Faint glimpse of blue sky
+    setLedGamma(LED_RED_PIN,    0);
+  }
+}
+
+// --- Mode 5: Winter Snowfall ---
+void runSnowfall(unsigned long now) {
+  unsigned long elapsed = now - modeStartTime;
+
+  // Drift cycle for falling snowflakes (pulse 0 = White flake, pulse 1 = RGB icy glint)
+  float flakeVal[2] = { 0.0f, 0.0f };
+  for (int i = 0; i < 2; i++) {
+    if (!pulses[i].active) {
+      if (now - pulses[i].timer >= pulses[i].duration) {
+        pulses[i].active = true;
+        pulses[i].timer = now;
+        pulses[i].duration = random(1200, 2800);
+        pulses[i].peak = random(140, 256);
+      }
+    } else {
+      float prog = float(now - pulses[i].timer) / float(pulses[i].duration);
+      if (prog >= 1.0f) {
+        pulses[i].active = false;
+        pulses[i].timer = now;
+        pulses[i].duration = random(400, 1800);
+      } else {
+        flakeVal[i] = sin(PI * prog) * pulses[i].peak;
+      }
+    }
+  }
+
+  float winterWind = (1.0f - cos(2.0f * PI * fmod(elapsed, 8500.0f) / 8500.0f)) * 0.5f;
+
+  // Icy frost RGB baseline with soft white snowfall shimmer
+  float rgbR = 40.0f + (flakeVal[1] * 0.65f);
+  float rgbG = 90.0f + (winterWind * 50.0f) + (flakeVal[1] * 0.60f);
+  float rgbB = 160.0f + (winterWind * 70.0f) + (flakeVal[1] * 0.35f);
+
+  setRgbGamma(rgbR, rgbG, rgbB);
+  setLedGamma(LED_BLUE_PIN,   100.0f + (winterWind * 80.0f));
+  setLedGamma(LED_WHITE_PIN,  flakeVal[0]);
+  setLedGamma(LED_RED_PIN,    0);
+  setLedGamma(LED_YELLOW_PIN, 0);
+  setLedGamma(LED_GREEN_PIN,  0);
+}
+
+// --- Mode 6: Summer Night Fireflies ---
+void runSummerFireflies(unsigned long now) {
+  unsigned long elapsed = now - modeStartTime;
+
+  // 3 independent fireflies: 0 = Yellow LED, 1 = Green LED, 2 = RGB warm glow
+  float fly[3] = { 0.0f, 0.0f, 0.0f };
+  for (int i = 0; i < 3; i++) {
+    if (!pulses[i].active) {
+      if (now - pulses[i].timer >= pulses[i].duration) {
+        pulses[i].active = true;
+        pulses[i].timer = now;
+        pulses[i].duration = random(1100, 2400);
+        pulses[i].peak = random(150, 256);
+      }
+    } else {
+      float prog = float(now - pulses[i].timer) / float(pulses[i].duration);
+      if (prog >= 1.0f) {
+        pulses[i].active = false;
+        pulses[i].timer = now;
+        pulses[i].duration = random(700, 3200);
+      } else {
+        fly[i] = sin(PI * prog) * pulses[i].peak;
+      }
+    }
+  }
+
+  // Dim summer night twilight & gentle White starlight twinkle
+  float nightWave = (1.0f - cos(2.0f * PI * fmod(elapsed, 9000.0f) / 9000.0f)) * 0.5f;
+  float twinkle   = (sin(elapsed * 0.006f) * cos(elapsed * 0.010f) + 1.0f) * 0.5f;
+
+  // RGB stays dim night-indigo until its own warm yellow-green firefly blinks on
+  float rgbR = 15.0f + (fly[2] * 0.80f);
+  float rgbG = 10.0f + (fly[2] * 0.95f);
+  float rgbB = 65.0f + (nightWave * 30.0f);
+
+  setRgbGamma(rgbR, rgbG, rgbB);
+  setLedGamma(LED_BLUE_PIN,   60.0f + (nightWave * 35.0f));
+  setLedGamma(LED_WHITE_PIN,  50.0f + (twinkle * 65.0f));
+  setLedGamma(LED_YELLOW_PIN, fly[0]);
+  setLedGamma(LED_GREEN_PIN,  fly[1]);
+  setLedGamma(LED_RED_PIN,    0);
+}
+
+void setup() {
+  pinMode(BUTTON_PIN, INPUT);
+
+  pinMode(RED_PIN, OUTPUT);
+  pinMode(GREEN_PIN, OUTPUT);
+  pinMode(BLUE_PIN, OUTPUT);
+  pinMode(LED_BLUE_PIN, OUTPUT);
+
+  SoftPWMBegin();
+  SoftPWMSet(LED_RED_PIN,    0);
+  SoftPWMSet(LED_GREEN_PIN,  0);
+  SoftPWMSet(LED_YELLOW_PIN, 0);
+  SoftPWMSet(LED_WHITE_PIN,  0);
+
+  randomSeed(analogRead(A0));
+  allOff();
+}
+
+void loop() {
+  unsigned long now = millis();
+  checkButton(now);
+
+  switch (mode) {
+    case 0: allOff();                break;
+    case 1: runCampfire(now);        break;
+    case 2: runThunderstorm(now);    break;
+    case 3: runOceanSurf(now);       break;
+    case 4: runForestCanopy(now);    break;
+    case 5: runSnowfall(now);        break;
+    case 6: runSummerFireflies(now); break;
+  }
+}
