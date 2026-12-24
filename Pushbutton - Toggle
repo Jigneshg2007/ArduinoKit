@@ -1,0 +1,37 @@
+const int LedPin = 8;
+const int ButtonPin = 12;
+
+int ledState = LOW;
+int lastReading = LOW;
+unsigned long lastDebounceTime = 0;
+const unsigned long debounceDelay = 10; // ms
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(LedPin, OUTPUT);
+  pinMode(ButtonPin, INPUT);
+  digitalWrite(LedPin, ledState);
+}
+
+void loop() {
+  int reading = digitalRead(ButtonPin);
+
+  if (reading != lastReading) {
+    lastDebounceTime = millis();
+  }
+
+  if ((millis() - lastDebounceTime) > debounceDelay) {
+    static int stableState = LOW;
+    if (reading != stableState) {
+      stableState = reading;
+
+      if (stableState == HIGH) {
+        ledState = !ledState;
+        digitalWrite(LedPin, ledState);
+        Serial.println(ledState);
+      }
+    }
+  }
+
+  lastReading = reading;
+}
