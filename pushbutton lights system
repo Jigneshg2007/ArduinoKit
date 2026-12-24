@@ -1,0 +1,236 @@
+// --- Pin Assignments ---
+const int BUTTON_PIN   = 12; // 5V -> Button -> Pin 12 (use a 10k pull-down resistor to GND)
+
+const int RED_PIN      = 9;  // RGB Red   (PWM ~)
+const int GREEN_PIN    = 6;  // RGB Green (PWM ~)
+const int BLUE_PIN     = 5;  // RGB Blue  (PWM ~)
+
+const int LED_RED_PIN  = 11; // Standalone Red LED  (PWM ~)
+const int LED_BLUE_PIN = 10; // Standalone Blue LED (PWM ~)
+
+// --- RGB Brightness Trim (0.0 - 1.0) ---
+const float R_TRIM = 1.00;
+const float G_TRIM = 0.65;
+const float B_TRIM = 0.85;
+
+// --- Standard Gamma 2.8 Lookup Table (0..255) ---
+const uint8_t GAMMA8[256] PROGMEM = {
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  2,  2,  2,  2,  2,  2,  2,
+    2,  3,  3,  3,  3,  3,  3,  3,  4,  4,  4,  4,  4,  5,  5,  5,
+    5,  6,  6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9, 10,
+   10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16,
+   17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 24, 24, 25,
+   25, 26, 27, 27, 28, 29, 29, 30, 31, 32, 32, 33, 34, 35, 35, 36,
+   37, 38, 39, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 50,
+   51, 52, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 66, 67, 68,
+   69, 70, 72, 73, 74, 75, 77, 78, 79, 81, 82, 83, 85, 86, 87, 89,
+   90, 92, 93, 95, 96, 98, 99,101,102,104,105,107,109,110,112,114,
+  115,117,119,120,122,124,126,127,129,131,133,135,137,138,140,142,
+  144,146,148,150,152,154,156,158,160,162,164,167,169,171,173,175,
+  177,180,182,184,186,189,191,193,196,198,200,203,205,208,210,213,
+  215,218,220,223,225,228,231,233,236,239,241,244,247,249,252,255
+};
+
+// --- Mode & Button State ---
+// 0 = Off
+// 1 = All On (RGB White)
+// 2 = Strobe (RGB White)
+// 3 = Breathe (Red/Blue) + Smooth Full-Brightness RGB Cycle
+// 4 = Digital Stepped RGB Color Cycle
+int mode = 0;
+
+bool buttonState = LOW;
+bool lastButtonReading = LOW;
+unsigned long lastDebounceTime = 0;
+const unsigned long DEBOUNCE_DELAY = 50; // ms
+
+// --- Animation Timers ---
+unsigned long modeStartTime = 0;
+unsigned long strobeTimer = 0;
+int strobeStep = 0;
+
+// --- Helper Functions ---
+void setRgbGamma(float r, float g, float b) {
+  uint8_t rg = pgm_read_byte(&GAMMA8[(uint8_t)constrain(r * R_TRIM, 0, 255)]);
+  uint8_t gg = pgm_read_byte(&GAMMA8[(uint8_t)constrain(g * G_TRIM, 0, 255)]);
+  uint8_t bg = pgm_read_byte(&GAMMA8[(uint8_t)constrain(b * B_TRIM, 0, 255)]);
+
+  analogWrite(RED_PIN, rg);
+  analogWrite(GREEN_PIN, gg);
+  analogWrite(BLUE_PIN, bg);
+}
+
+void setLedGamma(int pin, float brightness) {
+  uint8_t val = pgm_read_byte(&GAMMA8[(uint8_t)constrain(brightness, 0, 255)]);
+  analogWrite(pin, val);
+}
+
+void hsvToRgb(float h, float s, float v, float &r, float &g, float &b) {
+  int i = int(h * 6.0f);
+  float f = h * 6.0f - i;
+  float p = v * (1.0f - s);
+  float q = v * (1.0f - f * s);
+  float t = v * (1.0f - (1.0f - f) * s);
+
+  switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    case 5: r = v; g = p; b = q; break;
+  }
+}
+
+void allOff() {
+  setRgbGamma(0, 0, 0);
+  analogWrite(LED_RED_PIN, 0);
+  analogWrite(LED_BLUE_PIN, 0);
+}
+
+// --- Button Handler (Debounced) ---
+void checkButton(unsigned long now) {
+  bool reading = digitalRead(BUTTON_PIN);
+
+  if (reading != lastButtonReading) {
+    lastDebounceTime = now;
+  }
+
+  if ((now - lastDebounceTime) > DEBOUNCE_DELAY) {
+    if (reading != buttonState) {
+      buttonState = reading;
+
+      // Advance mode on rising edge (0 -> 1 -> 2 -> 3 -> 4 -> 0)
+      if (buttonState == HIGH) {
+        mode = (mode + 1) % 5;
+        modeStartTime = now;
+        strobeTimer = now;
+        strobeStep = 0;
+        allOff();
+      }
+    }
+  }
+
+  lastButtonReading = reading;
+}
+
+// --- Mode 2: Alternating Double-Flash Strobe (RGB White) ---
+void runStrobe(unsigned long now) {
+  const unsigned long stepDurations[8] = { 45, 55, 45, 140, 45, 55, 45, 140 };
+
+  if (now - strobeTimer >= stepDurations[strobeStep]) {
+    strobeTimer = now;
+    strobeStep = (strobeStep + 1) % 8;
+  }
+
+  switch (strobeStep) {
+    case 0: // Flash 1: White + Red
+    case 2: // Flash 2: White + Red
+      setRgbGamma(255, 255, 255);
+      analogWrite(LED_RED_PIN, 255);
+      analogWrite(LED_BLUE_PIN, 0);
+      break;
+
+    case 4: // Flash 1: White + Blue
+    case 6: // Flash 2: White + Blue
+      setRgbGamma(255, 255, 255);
+      analogWrite(LED_RED_PIN, 0);
+      analogWrite(LED_BLUE_PIN, 255);
+      break;
+
+    default: // Off gaps between flashes
+      allOff();
+      break;
+  }
+}
+
+// --- Mode 3: Breathing Red/Blue + Continuous Full-Brightness RGB Cycle ---
+void runBreatheAndCycle(unsigned long now) {
+  const float BREATH_PERIOD_MS = 4000.0f;  // 4 seconds per Red/Blue dim-bright-dim cycle
+  const float HUE_PERIOD_MS    = 5500.0f; // 12 seconds per full rainbow cycle
+
+  unsigned long elapsed = now - modeStartTime;
+
+  // Standalone Red and Blue LEDs breathe smoothly (0 to 255)
+  float breathPhase = fmod(elapsed, BREATH_PERIOD_MS) / BREATH_PERIOD_MS;
+  float brightness  = (1.0f - cos(2.0f * PI * breathPhase)) * 0.5f;
+  float ledLevel    = brightness * 255.0f;
+
+  setLedGamma(LED_RED_PIN, ledLevel);
+  setLedGamma(LED_BLUE_PIN, ledLevel);
+
+  // RGB cycles continuously through all colors at full brightness
+  float hue = fmod(elapsed, HUE_PERIOD_MS) / HUE_PERIOD_MS;
+  float r, g, b;
+  hsvToRgb(hue, 1.0f, 255.0f, r, g, b);
+  setRgbGamma(r, g, b);
+}
+
+// --- Mode 4: Digital Stepped RGB Color Cycle ---
+void runDigitalColorStep(unsigned long now) {
+  const unsigned long STEP_INTERVAL_MS = 600; // Time (ms) spent on each color
+  const int NUM_COLORS = 9;
+
+  // Discrete RGB palette in rainbow order
+  const uint8_t colors[NUM_COLORS][3] = {
+    { 255,   0,   0 }, // Red
+    { 255, 140,   0 }, // Orange
+    { 255, 255,   0 }, // Yellow
+    {   0, 255,   0 }, // Green
+    {   0, 255, 140 }, // Aqua
+    {   0, 255, 255 }, // Cyan
+    {   0,   0, 255 }, // Blue
+    { 160,   0, 255 }, // Purple
+    { 255,   0, 140 }  // Pink
+  };
+
+  int idx = ((now - modeStartTime) / STEP_INTERVAL_MS) % NUM_COLORS;
+  setRgbGamma(colors[idx][0], colors[idx][1], colors[idx][2]);
+
+  // Keep standalone Red and Blue LEDs solidly on (change to 0 if you want them off)
+  analogWrite(LED_RED_PIN, 0);
+  analogWrite(LED_BLUE_PIN, 0);
+}
+
+void setup() {
+  pinMode(BUTTON_PIN, INPUT);
+
+  pinMode(RED_PIN, OUTPUT);
+  pinMode(GREEN_PIN, OUTPUT);
+  pinMode(BLUE_PIN, OUTPUT);
+  pinMode(LED_RED_PIN, OUTPUT);
+  pinMode(LED_BLUE_PIN, OUTPUT);
+
+  allOff();
+}
+
+void loop() {
+  unsigned long now = millis();
+  checkButton(now);
+
+  switch (mode) {
+    case 0: // Off
+      allOff();
+      break;
+
+    case 1: // All On (RGB White)
+      setRgbGamma(255, 255, 255);
+      analogWrite(LED_RED_PIN, 255);
+      analogWrite(LED_BLUE_PIN, 255);
+      break;
+
+    case 2: // Strobe Pattern
+      runStrobe(now);
+      break;
+
+    case 3: // Breathing Red/Blue + Full-Brightness Smooth RGB Cycle
+      runBreatheAndCycle(now);
+      break;
+
+    case 4: // Digital Stepped RGB Color Cycle
+      runDigitalColorStep(now);
+      break;
+  }
+}
